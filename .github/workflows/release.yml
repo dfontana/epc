@@ -1,12 +1,13 @@
 name: release
 
 on:
+  pull_request:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -16,14 +17,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -34,39 +37,107 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      - name: Check release version
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          version=$(cargo metadata --locked --no-deps --format-version 1 \
+            | jq -er '.packages[] | select(.name == "epc") | .version')
+          if [[ ! "$TAG" =~ $stable || "$TAG" != "v$version" ]]; then
+            echo "Expected the stable tag v$version to match Cargo.toml" >&2
+            exit 1
+          fi
+
+      - name: Test
+        run: cargo test --locked --all-targets --target ${{ matrix.target }}
+
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
-        run: |
-          bin="target/${{ matrix.target }}/release/epc"
-          out="epc-${{ matrix.target }}"
-          tar -czf "${out}.tar.gz" -C "$(dirname "$bin")" epc
-          echo "asset=${out}.tar.gz" >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tar -czf "epc-$TARGET.tar.gz" -C "target/$TARGET/release" epc
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: epc-${{ matrix.target }}
-          path: ${{ env.asset }}
+          path: epc-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
 
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: ${{ env.asset }}
-
-  notify-tap:
-    name: bump homebrew tap
+  publish:
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.repository == 'dfontana/epc' && github.actor_id == github.repository_owner_id
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     steps:
-      - name: Trigger formula update
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish complete release
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.TAP_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh api repos/dfontana/homebrew-tap/dispatches \
-            -f event_type=epc-release \
-            -F client_payload[tag]="${{ github.ref_name }}"
+          set -euo pipefail
+          archives=(
+            epc-aarch64-apple-darwin.tar.gz
+            epc-aarch64-unknown-linux-gnu.tar.gz
+            epc-x86_64-unknown-linux-gnu.tar.gz
+          )
+          shopt -s nullglob dotglob
+          downloaded=(dist/*)
+          if ((${#downloaded[@]} != ${#archives[@]})); then
+            echo "Unexpected number of downloaded files" >&2
+            exit 1
+          fi
+          assets=()
+          for archive in "${archives[@]}"; do
+            file="dist/$archive"
+            if [[ ! -f "$file" || ! -s "$file" ]]; then
+              echo "Missing or empty archive: $file" >&2
+              exit 1
+            fi
+            assets+=("$file")
+          done
+
+          check_tag() {
+            local sha
+            sha=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')
+            if [[ "$sha" != "$GITHUB_SHA" ]]; then
+              echo "Tag must still point directly at the commit built by this run" >&2
+              return 1
+            fi
+          }
+          check_tag
+          if ! gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            | jq -es --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)' >/dev/null; then
+            echo "Could not confirm that $TAG has no existing release or draft" >&2
+            exit 1
+          fi
+
+          url=$(gh release create "$TAG" "${assets[@]}" --draft --verify-tag --generate-notes)
+          gh release view "$TAG" --json url,tagName,isDraft,isPrerelease,assets \
+            | jq -e --arg tag "$TAG" --arg url "$url" '
+                .url == $url and .tagName == $tag and .isDraft and (.isPrerelease | not) and
+                all(.assets[]; .state == "uploaded" and .size > 0) and
+                ([.assets[].name] | sort) == ($ARGS.positional | sort)
+              ' --args "${archives[@]}"
+          check_tag
+          gh release edit "$TAG" --draft=false

@@ -2,66 +2,52 @@
 
 A command-line tool for converting epoch timestamps.
 
+## Install with mise
+
+With [mise](https://mise.jdx.dev/) installed, use the public GitHub release directly:
+
+```sh
+mise use --global github:dfontana/epc@latest
+mise exec -- epc --version
+```
+
+For a project-local install, omit `--global`. For a repeatable version, use an
+exact pin such as `github:dfontana/epc@0.1.2` instead of `@latest`. Release
+binaries are available for Linux x86-64 and ARM64 (glibc) and Apple Silicon macOS.
+
 ## Releasing
 
-The release workflow runs when a tag matching `v*` is pushed. It builds and
-attaches Linux (x86_64 and ARM64) and macOS (ARM64) archives to the GitHub
-release, then notifies the Homebrew tap.
+Pull requests and manual runs test, build and package all three targets without
+publishing. A tag push by the repository owner can publish only if the tag is a
+stable `vMAJOR.MINOR.PATCH` matching the package version in `Cargo.toml`, and all
+three builds succeed.
 
-Use the following process to cut a release. Replace `0.1.3` with the intended
-next semantic version.
+1. Bump `Cargo.toml`, refresh the `epc` entry in `Cargo.lock` (e.g. with `cargo
+   test --all-targets`), and verify with `cargo test --locked --all-targets`.
+   Review and land both files on `main` before tagging.
+2. From a Git checkout with `origin` pointing at `dfontana/epc`, push a **new
+   lightweight tag** at the exact reviewed commit on `main`. Do not pre-create
+   a release or move a tag. Restrict updates and deletions of release tags in
+   GitHub to protect them while the workflow is publishing.
 
-```bash
-version=0.1.3
+   ```sh
+   git tag v0.1.3 "${REVIEWED_MAIN_SHA:?Set the full reviewed commit SHA}" &&
+     git push origin refs/tags/v0.1.3
+   ```
 
-# Start from a clean working copy and check the current version.
-jj status
-jj diff -r @
-cargo metadata --no-deps --format-version 1 \
-  | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])'
+3. In GitHub Actions, open the `release` run for that tag push. Check that each
+   build and the `publish` job succeeded. On the Releases page, verify that the
+   tag points to the reviewed commit and that the release is neither a draft nor
+   a prerelease and contains exactly these archives:
 
-# Describe the release change before editing, then update Cargo.toml.
-jj describe -m "bump version to $version"
-# Change: version = "$version" in Cargo.toml
+   - `epc-x86_64-unknown-linux-gnu.tar.gz`
+   - `epc-aarch64-unknown-linux-gnu.tar.gz`
+   - `epc-aarch64-apple-darwin.tar.gz`
 
-# Validate the package and refresh the root package entry in Cargo.lock.
-cargo test --all-targets
-cargo package --allow-dirty
-jj diff -r @
-
-# Publish the version commit on main.
-jj bookmark set main -r @
-jj git push --bookmark main
-
-# Create and publish the GitHub release; gh creates the v<version> tag at main.
-gh release create "v$version" --target main --title "v$version" --generate-notes
-```
-
-### Verify the release
-
-Wait for the tag-triggered `release` workflow and require success:
-
-```bash
-run_id=$(gh run list --workflow release.yml --event push --branch "v$version" \
-  --limit 1 --json databaseId --jq '.[0].databaseId')
-gh run watch "$run_id" --exit-status
-
-gh release view "v$version" --json url,tagName,isDraft,isPrerelease,assets
-```
-
-The workflow is complete only when all three target builds and the `bump
-homebrew tap` job succeed, and the release is published (not draft or
-prerelease) with these assets:
-
-- `epc-x86_64-unknown-linux-gnu.tar.gz`
-- `epc-aarch64-unknown-linux-gnu.tar.gz`
-- `epc-aarch64-apple-darwin.tar.gz`
-
-Finally, confirm the tag points at the published `main` commit and leave the
-working copy clean:
-
-```bash
-gh api "repos/dfontana/epc/git/ref/tags/v$version" --jq '.object.sha'
-jj log -r main -n 1
-jj status
-```
+GitHub exposes the release only after the workflow uploads and verifies all
+three assets. Those API calls are not atomic, so a failed run can leave a draft.
+Before rerunning, confirm the release is still a draft from the failed run and
+that the tag still points to the same commit. Remove **only that draft**,
+leaving the tag in place, then rerun the tag-triggered workflow.
+The workflow will not overwrite an existing draft or published release. If the
+published release is wrong, release a fix with a new version and tag.

@@ -30,7 +30,7 @@ impl Handler for CurrentArgs {
   {
     let rdt = self
       .truncate
-      .apply(Timestamp::now().to_zoned(TimeZone::UTC))
+      .apply(Timestamp::now().to_zoned_datetime(TimeZone::UTC))
       .map(|dt| dt.with_time_zone(self.timezone.get()))
       .and_then(|dt| self.add.eval(dt));
     let dt = match rdt {

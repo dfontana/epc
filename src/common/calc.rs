@@ -1,5 +1,5 @@
 use clap::Args;
-use jiff::{Span, Zoned};
+use jiff::{Span, ZonedDateTime};
 
 #[derive(Args)]
 pub struct CalcArgs {
@@ -9,7 +9,7 @@ pub struct CalcArgs {
 }
 
 impl CalcArgs {
-  pub fn eval(&self, dt: Zoned) -> Result<Zoned, String> {
+  pub fn eval(&self, dt: ZonedDateTime) -> Result<ZonedDateTime, String> {
     self.add.as_ref().map_or(Ok(dt.clone()), |span| {
       dt.checked_add(*span).map_err(|e| e.to_string())
     })

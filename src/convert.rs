@@ -4,7 +4,7 @@ use std::{
 };
 
 use clap::{Args, ValueEnum};
-use jiff::{fmt::strtime, tz::TimeZone, Timestamp, Zoned};
+use jiff::{fmt::strtime, tz::TimeZone, Timestamp, ZonedDateTime};
 
 use crate::{
   common::{AtTimezoneArgs, CalcArgs, FormatArgs, Precision, TruncateArgs},
@@ -102,7 +102,11 @@ impl Handler for ConvArgs {
 }
 
 impl ConvArgs {
-  fn format_table<W>(&self, out: &mut W, pairs: &[(&String, Zoned)]) -> Result<(), io::Error>
+  fn format_table<W>(
+    &self,
+    out: &mut W,
+    pairs: &[(&String, ZonedDateTime)],
+  ) -> Result<(), io::Error>
   where
     W: Write,
   {
@@ -144,7 +148,7 @@ impl ConvArgs {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum ConversionInput {
   Stamp(i64),
-  String(Zoned),
+  String(ZonedDateTime),
 }
 
 impl ConversionInput {
@@ -158,33 +162,33 @@ impl ConversionInput {
         let parsed = strtime::parse(fmt, arg)
           .map_err(|_| format!("Could not parse '{}' with format '{}'", arg, fmt))?;
         let zoned = parsed
-          .to_zoned()
+          .to_zoned_datetime()
           .or_else(|_| {
             parsed
               .to_datetime()
-              .and_then(|dt| dt.to_zoned(TimeZone::UTC))
+              .and_then(|dt| dt.to_zoned_datetime(TimeZone::UTC))
           })
           .map_err(|_| format!("Could not parse '{}' with format '{}'", arg, fmt))?;
         Ok(ConversionInput::String(zoned))
       }
-      None => Zoned::strptime("%Y-%m-%dT%H:%M:%S%.f%z", arg)
-        .or_else(|_| Zoned::strptime("%Y-%m-%dT%H:%M:%S%.f%:z", arg))
+      None => ZonedDateTime::strptime("%Y-%m-%dT%H:%M:%S%.f%z", arg)
+        .or_else(|_| ZonedDateTime::strptime("%Y-%m-%dT%H:%M:%S%.f%:z", arg))
         .or_else(|_| {
           arg
             .parse::<Timestamp>()
-            .map(|timestamp| timestamp.to_zoned(TimeZone::UTC))
+            .map(|timestamp| timestamp.to_zoned_datetime(TimeZone::UTC))
         })
         .map(ConversionInput::String)
         .map_err(|_| format!("Could not parse: {}", arg)),
     }
   }
 
-  fn to_dt(&self, precision: &Precision) -> Result<Zoned, String> {
+  fn to_dt(&self, precision: &Precision) -> Result<ZonedDateTime, String> {
     match self {
       ConversionInput::String(dt) => Ok(dt.clone()),
       ConversionInput::Stamp(ts) => precision
         .parse(*ts)
-        .map(|timestamp| timestamp.to_zoned(TimeZone::UTC))
+        .map(|timestamp| timestamp.to_zoned_datetime(TimeZone::UTC))
         .map_err(|_| format!("Could not parse: {}", ts)),
     }
   }

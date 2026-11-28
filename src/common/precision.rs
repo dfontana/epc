@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use clap::ValueEnum;
-use jiff::{Timestamp, Zoned};
+use jiff::{Timestamp, ZonedDateTime};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
 pub enum Precision {
@@ -76,7 +76,7 @@ impl Precision {
     }
   }
 
-  pub fn as_stamp(&self, dt: &Zoned) -> i128 {
+  pub fn as_stamp(&self, dt: &ZonedDateTime) -> i128 {
     let timestamp = dt.timestamp();
     match self {
       Precision::Secs => timestamp.as_second().into(),

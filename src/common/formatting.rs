@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use clap::Args;
-use jiff::{fmt::strtime, Zoned};
+use jiff::{fmt::strtime, ZonedDateTime};
 
 use super::Precision;
 
@@ -24,7 +24,7 @@ impl FromStr for Format {
     }
 
     let format = s.replace("%+", "%Y-%m-%dT%H:%M:%S%.f%:z");
-    strtime::format(&format, &Zoned::UNIX_EPOCH)
+    strtime::format(&format, &ZonedDateTime::UNIX_EPOCH)
       .map(|_| Format::Custom(format))
       .map_err(|_| "contains unknown specifier".into())
   }
@@ -45,7 +45,7 @@ pub struct FormatArgs {
 }
 
 impl FormatArgs {
-  pub fn format(&self, dt: &Zoned) -> String {
+  pub fn format(&self, dt: &ZonedDateTime) -> String {
     match &self.output_format {
       Some(Format::Default) if dt.offset().is_zero() => {
         dt.strftime(DEFAULT_UTC_OUTPUT_FORMAT).to_string()

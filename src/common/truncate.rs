@@ -1,5 +1,5 @@
 use clap::Args;
-use jiff::{civil::Time, RoundMode, Unit, Zoned, ZonedRound};
+use jiff::{civil::Time, RoundMode, Unit, ZonedDateTime, ZonedDateTimeRound};
 
 use super::Precision;
 
@@ -15,31 +15,35 @@ pub struct TruncateArgs {
 }
 
 impl TruncateArgs {
-  pub fn apply(&self, dt: Zoned) -> Result<Zoned, String> {
+  pub fn apply(&self, dt: ZonedDateTime) -> Result<ZonedDateTime, String> {
     let Some(field) = self.truncate else {
       return Ok(dt);
     };
     let truncated = match field {
       Precision::Weeks => dt.with().month(1).day(1).time(Time::MIN).build(),
       Precision::Days => dt.with().day(1).time(Time::MIN).build(),
-      Precision::Hours => dt.round(ZonedRound::new().smallest(Unit::Day).mode(RoundMode::Trunc)),
+      Precision::Hours => dt.round(
+        ZonedDateTimeRound::new()
+          .smallest(Unit::Day)
+          .mode(RoundMode::Trunc),
+      ),
       Precision::Mins => dt.round(
-        ZonedRound::new()
+        ZonedDateTimeRound::new()
           .smallest(Unit::Hour)
           .mode(RoundMode::Trunc),
       ),
       Precision::Secs => dt.round(
-        ZonedRound::new()
+        ZonedDateTimeRound::new()
           .smallest(Unit::Minute)
           .mode(RoundMode::Trunc),
       ),
       Precision::Millis => dt.round(
-        ZonedRound::new()
+        ZonedDateTimeRound::new()
           .smallest(Unit::Second)
           .mode(RoundMode::Trunc),
       ),
       Precision::Nanos => dt.round(
-        ZonedRound::new()
+        ZonedDateTimeRound::new()
           .smallest(Unit::Millisecond)
           .mode(RoundMode::Trunc),
       ),
@@ -69,7 +73,7 @@ mod test {
     };
     let dt = Timestamp::from_nanosecond(in_nanos.into())
       .unwrap()
-      .to_zoned(TimeZone::UTC);
+      .to_zoned_datetime(TimeZone::UTC);
     let truncated = args.apply(dt).map(|p| p.timestamp().as_nanosecond());
     assert_eq!(truncated, Ok(exp_nanos))
   }
